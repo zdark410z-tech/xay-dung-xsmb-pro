@@ -1,28 +1,18 @@
-import { desc, eq } from 'drizzle-orm'
+import { and, eq, inArray } from 'drizzle-orm'
 import { db } from '@/lib/db'
 import { xsmbScenarios } from '@/lib/db/schema'
-import { DEFAULT_ANALYSIS_SCENARIOS } from '@/lib/default-analysis-scenarios'
 import { FORMULA_SCENARIOS } from '@/lib/xsmb-position-rules'
+
+const RETIRED_AI_SCENARIOS = [
+  'analysis-frequency-position', 'analysis-number-cycles', 'analysis-trend-parity',
+  'analysis-all-prizes', 'analysis-weighted-methods', 'analysis-four-layer-optimization',
+]
 
 export async function ensureDefaultAnalysisScenarios() {
   await db
-    .insert(xsmbScenarios)
-    .values(
-      DEFAULT_ANALYSIS_SCENARIOS.map((scenario) => ({
-        ...scenario,
-        userId: 'shared',
-        isBuiltin: false,
-        isActive: true,
-      })),
-    )
-    .onConflictDoNothing()
-
-  const [latest] = await db
-    .select({ sortOrder: xsmbScenarios.sortOrder })
-    .from(xsmbScenarios)
-    .where(eq(xsmbScenarios.userId, 'shared'))
-    .orderBy(desc(xsmbScenarios.sortOrder))
-    .limit(1)
+    .update(xsmbScenarios)
+    .set({ isActive: false, updatedAt: new Date() })
+    .where(and(eq(xsmbScenarios.userId, 'shared'), inArray(xsmbScenarios.id, RETIRED_AI_SCENARIOS)))
 
   await db
     .insert(xsmbScenarios)
@@ -31,9 +21,15 @@ export async function ensureDefaultAnalysisScenarios() {
       userId: 'shared',
       provider: 'formula' as const,
       modelId: null,
-      sortOrder: (latest?.sortOrder ?? -1) + index + 1,
+      sortOrder: index,
       isBuiltin: true,
       isActive: true,
     })))
     .onConflictDoNothing()
+
+  for (const [sortOrder, scenario] of FORMULA_SCENARIOS.entries()) {
+    await db.update(xsmbScenarios)
+      .set({ provider: 'formula', modelId: null, name: scenario.name, prompt: scenario.prompt, sortOrder, isBuiltin: true, isActive: true, updatedAt: new Date() })
+      .where(and(eq(xsmbScenarios.userId, 'shared'), eq(xsmbScenarios.id, scenario.id)))
+  }
 }

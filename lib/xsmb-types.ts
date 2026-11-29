@@ -16,14 +16,6 @@ export type PredictionMeta = {
   provider: ScenarioProvider
 }
 
-export type XsmbAiReport = {
-  name: string
-  provider: Extract<ScenarioProvider, 'gemini' | 'deepseek' | 'groq'>
-  modelId: string
-  prediction: string
-  analysis: string
-}
-
 export type XsmbDraw = {
   date: string
   day: string
@@ -32,14 +24,6 @@ export type XsmbDraw = {
   prizes: string[][]
   predictions: Record<string, string>
   predictionMeta: Record<string, PredictionMeta>
-  reports: Record<string, XsmbAiReport>
-}
-
-export type XsmbAiCommentary = {
-  targetDate: string
-  analysis: string
-  provider: ScenarioProvider
-  modelId: string
 }
 
 export type XsmbHistoryResponse = {
@@ -47,5 +31,4 @@ export type XsmbHistoryResponse = {
   count: number
   syncedAt: string | null
   syncError: string | null
-  aiCommentary?: XsmbAiCommentary | null
 }
