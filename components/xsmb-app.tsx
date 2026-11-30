@@ -7,16 +7,15 @@ import { HistoryPanel } from '@/components/history-panel'
 import { PredictionPanel } from '@/components/prediction-panel'
 import { ScenarioPanel } from '@/components/scenario-panel'
 import type { BacktestResult } from '@/lib/xsmb-backtest'
-import type { Scenario, ScenarioProvider, XsmbHistoryResponse } from '@/lib/xsmb-types'
+import type { Scenario, XsmbHistoryResponse } from '@/lib/xsmb-types'
 
 type Props = {
   todayDate: string
   initialTargetDate: string
-  aiPredictionsEnabled: boolean
 }
 
 type ScenarioResponse = { scenarios: Scenario[] }
-type PredictionResponse = { prediction: string; provider?: ScenarioProvider; persisted?: boolean; saved?: boolean; alreadySaved?: boolean }
+type PredictionResponse = { prediction: string; persisted?: boolean; saved?: boolean; alreadySaved?: boolean }
 type Tab = 'history' | 'predict' | 'config'
 
 async function fetcher<T>(url: string): Promise<T> {
@@ -31,14 +30,13 @@ function formatVietnamDate(date: string) {
   return year && month && day ? `${day}.${month}.${year}` : date
 }
 
-export default function XsmbApp({ todayDate, initialTargetDate, aiPredictionsEnabled }: Props) {
+export default function XsmbApp({ todayDate, initialTargetDate }: Props) {
   const [tab, setTab] = useState<Tab>('history')
   const [targetDate, setTargetDate] = useState(initialTargetDate)
   const [syncing, setSyncing] = useState(false)
   const [runningId, setRunningId] = useState<string | null>(null)
   const [message, setMessage] = useState('Chọn ngày mục tiêu và kịch bản để lưu dự đoán vào lịch sử.')
   const [optimisticResults, setOptimisticResults] = useState<Record<string, Record<string, string>>>({})
-  const [optimisticProviders, setOptimisticProviders] = useState<Record<string, Record<string, ScenarioProvider>>>({})
 
   const {
     data: historyData,
@@ -50,7 +48,6 @@ export default function XsmbApp({ todayDate, initialTargetDate, aiPredictionsEna
     data: scenarioData,
     error: scenarioError,
     isLoading: scenariosLoading,
-    mutate: mutateScenarios,
   } = useSWR<ScenarioResponse>('/api/scenarios', fetcher, { revalidateOnFocus: false })
   const {
     data: backtestData,
@@ -60,11 +57,7 @@ export default function XsmbApp({ todayDate, initialTargetDate, aiPredictionsEna
 
   const draws = historyData?.draws ?? []
   const activeScenarios = scenarioData?.scenarios ?? []
-  const predictionScenarios = useMemo(() => {
-    if (aiPredictionsEnabled) return activeScenarios
-    const visibleFormulaIds = new Set(['c1', 'c2', 'c3', 'kb7', 'kb8', 'kb9', 'kb10', 'kb11', 'kb12', 'kb13'])
-    return activeScenarios.filter((scenario) => scenario.provider === 'formula' && visibleFormulaIds.has(scenario.id))
-  }, [activeScenarios, aiPredictionsEnabled])
+  const predictionScenarios = activeScenarios
   const historyScenarios = useMemo(() => {
     const sources = new Map<string, Scenario>()
     activeScenarios.forEach((scenario) => sources.set(scenario.id, scenario))
@@ -91,11 +84,6 @@ export default function XsmbApp({ todayDate, initialTargetDate, aiPredictionsEna
 
   const historyForTarget = draws.find((draw) => draw.date === targetDate)
   const results = { ...historyForTarget?.predictions, ...optimisticResults[targetDate] }
-  const resultProviders = {
-    ...Object.fromEntries(Object.entries(historyForTarget?.predictionMeta ?? {}).map(([id, meta]) => [id, meta.provider])),
-    ...optimisticProviders[targetDate],
-  }
-
   async function syncHistory() {
     setSyncing(true)
     try {
@@ -122,33 +110,20 @@ export default function XsmbApp({ todayDate, initialTargetDate, aiPredictionsEna
 
       const result = payload as PredictionResponse
       if (result.persisted !== true) throw new Error(`${scenario.name}: máy chủ chưa xác nhận dữ liệu đã lưu trong cơ sở dữ liệu.`)
-      const actualProvider = result.provider ?? scenario.provider
-      const providerNames: Record<ScenarioProvider, string> = {
-        formula: 'công thức nội bộ',
-        gemini: 'Gemini',
-        deepseek: 'DeepSeek',
-        groq: 'Groq',
-      }
-      const providerNote = actualProvider !== scenario.provider
-        ? ` (đã chuyển sang ${providerNames[actualProvider]} vì nhà cung cấp chính gặp lỗi)`
-        : ` (${providerNames[actualProvider]})`
+      const providerNote = ' (code thuần)'
       setOptimisticResults((current) => ({
         ...current,
         [targetDate]: { ...current[targetDate], [scenario.id]: result.prediction },
       }))
-      setOptimisticProviders((current) => ({
-        ...current,
-        [targetDate]: { ...current[targetDate], [scenario.id]: actualProvider },
-      }))
       setMessage(
         result.alreadySaved
-          ? `${scenario.name}: đã có dự đoán ${result.prediction} cho ngày ${formatVietnamDate(targetDate)} (${providerNames[actualProvider]}).`
+          ? `${scenario.name}: đã có dự đoán ${result.prediction} cho ngày ${formatVietnamDate(targetDate)} (code thuần).`
           : `Đã lưu ${scenario.name}: ${result.prediction} cho ngày ${formatVietnamDate(targetDate)}${providerNote}.`,
       )
       void mutateHistory()
     } catch (error) {
       const detail = error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError')
-        ? 'AI phản hồi quá lâu. Vui lòng thử lại sau.'
+        ? 'Phương pháp tính toán quá lâu. Vui lòng thử lại sau.'
         : error instanceof Error
           ? error.message
           : 'Không thể tạo dự đoán.'
@@ -156,10 +131,6 @@ export default function XsmbApp({ todayDate, initialTargetDate, aiPredictionsEna
     } finally {
       setRunningId(null)
     }
-  }
-
-  async function refreshScenarios() {
-    await Promise.all([mutateScenarios(), mutateHistory()])
   }
 
   const syncError = historyData?.syncError ?? null
@@ -202,7 +173,6 @@ export default function XsmbApp({ todayDate, initialTargetDate, aiPredictionsEna
           syncError={syncError}
           loadError={historyLoadError}
           backtest={backtestData}
-          aiCommentary={historyData?.aiCommentary}
           backtestLoading={backtestLoading}
           backtestError={backtestError instanceof Error ? backtestError.message : undefined}
           onSync={syncHistory}
@@ -215,7 +185,6 @@ export default function XsmbApp({ todayDate, initialTargetDate, aiPredictionsEna
           targetDate={targetDate}
           todayDate={todayDate}
           results={results}
-          resultProviders={resultProviders}
           runningId={runningId}
           message={message}
           onTargetDateChange={(date) => {
@@ -226,17 +195,12 @@ export default function XsmbApp({ todayDate, initialTargetDate, aiPredictionsEna
         />
       )}
       {tab === 'config' && (
-        <ScenarioPanel
-          scenarios={activeScenarios}
-          loading={scenariosLoading}
-          loadError={scenarioLoadError}
-          onChanged={refreshScenarios}
-        />
+        <ScenarioPanel scenarios={activeScenarios} loading={scenariosLoading} loadError={scenarioLoadError} />
       )}
 
       <footer className="app-footer">
         <BarChart3 aria-hidden="true" size={14} />
-        Lịch sử lưu trên Neon; khóa AI không được gửi xuống trình duyệt.
+        Lịch sử dự đoán được lưu trên Neon; các phương pháp phân tích chạy bằng code thuần.
       </footer>
     </main>
   )

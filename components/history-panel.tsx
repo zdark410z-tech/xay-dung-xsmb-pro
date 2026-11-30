@@ -1,7 +1,7 @@
 import { Fragment, useState } from 'react'
 import { BarChart3, ChevronDown } from 'lucide-react'
 import type { BacktestResult, BacktestWindow } from '@/lib/xsmb-backtest'
-import type { Scenario, XsmbAiCommentary, XsmbDraw } from '@/lib/xsmb-types'
+import type { Scenario, XsmbDraw } from '@/lib/xsmb-types'
 
 type Props = {
   draws: XsmbDraw[]
@@ -12,7 +12,6 @@ type Props = {
   syncError: string | null
   loadError?: string
   backtest?: BacktestResult
-  aiCommentary?: XsmbAiCommentary | null
   backtestLoading: boolean
   backtestError?: string
   onSync: () => void
@@ -66,11 +65,8 @@ function accuracy(scenarioId: string, draws: XsmbDraw[], days: number, today: st
   }
 }
 
-function providerLabel(scenario: Scenario) {
-  if (scenario.provider === 'gemini') return 'Gemini'
-  if (scenario.provider === 'deepseek') return 'DeepSeek'
-  if (scenario.provider === 'groq') return 'Groq'
-  return 'Công thức'
+function providerLabel(provider: Scenario['provider']) {
+  return provider === 'formula' ? 'Code thuần' : 'AI cũ'
 }
 
 const BACKTEST_WINDOWS: Array<{ value: BacktestWindow; label: string }> = [
@@ -82,14 +78,26 @@ const BACKTEST_WINDOWS: Array<{ value: BacktestWindow; label: string }> = [
 ]
 
 const POSITION_LABELS = ['Nghìn', 'Trăm', 'Chục', 'Đơn vị']
-const MULTIPLE_TEST_THRESHOLD = 0.05 / 28
 
 function formatPercent(value: number | null) {
   return value === null ? '—' : `${(value * 100).toFixed(1).replace('.', ',')}%`
 }
 
-function summarizePredictions(predictions: Record<string, string>) {
-  const values = Object.values(predictions).filter((value) => /^\d{4}$/.test(value))
+function automaticBacktestComment(backtest: BacktestResult | undefined) {
+  if (!backtest) return 'Đang chờ dữ liệu backtest để tạo nhận xét bằng quy tắc code.'
+  const observations = backtest.groups.all.flatMap((scenario) => scenario.positions.map((position, index) => ({ scenario, position, index })))
+  const best = observations.filter(({ scenario, position }) => scenario.n > 0 && position.rate !== null && position.expectedRate !== null && position.rate > position.expectedRate)
+    .sort((left, right) => ((right.position.rate ?? 0) - (right.position.expectedRate ?? 0)) - ((left.position.rate ?? 0) - (left.position.expectedRate ?? 0)))[0]
+  if (!best) return 'Chưa có vị trí vượt mức ngẫu nhiên kỳ vọng trong dữ liệu đã kiểm chứng. Lịch sử không dự đoán được kết quả tiếp theo.'
+  const rate = formatPercent(best.position.rate)
+  const expected = formatPercent(best.position.expectedRate)
+  return `${best.scenario.name} có tỷ lệ ${POSITION_LABELS[best.index]} ${rate}, so với mức ngẫu nhiên kỳ vọng ${expected} trên ${best.scenario.n} kỳ. Đây chỉ là mô tả dữ liệu quá khứ, không phải dự báo.`
+}
+
+const FINAL_SUMMARY_IDS = new Set(['c1', 'c2', 'c3', 'pp1', 'pp2', 'pp3', 'pp4', 'pp5', 'pp6', 'kb7', 'kb8', 'kb9', 'kb10'])
+
+function summarizePredictions(predictions: Record<string, string>, predictionMeta: XsmbDraw['predictionMeta']) {
+  const values = Object.entries(predictions).filter(([id, value]) => FINAL_SUMMARY_IDS.has(id) && predictionMeta[id]?.modelId !== 'backfill' && /^\d{4}$/.test(value)).map(([, value]) => value)
   if (!values.length) return null
 
   const digits = Array.from({ length: 4 }, (_, index) => {
@@ -111,7 +119,6 @@ export function HistoryPanel({
   syncError,
   loadError,
   backtest,
-  aiCommentary,
   backtestLoading,
   backtestError,
   onSync,
@@ -134,6 +141,7 @@ export function HistoryPanel({
           <p className="eyebrow">TỔNG QUAN HIỆU SUẤT</p>
           <h2 id="history-title">Lịch sử & đối chiếu</h2>
           <p className="section-intro">Dự đoán được lưu theo ngày; kết quả tự đối chiếu và phần tổng hợp cuối dùng đa số từng chữ số khi có dữ liệu.</p>
+          <p className="section-intro">Dữ liệu &quot;tính lại từ lịch sử&quot; dùng cùng công thức nhưng chỉ dùng kỳ quay trước ngày đó; không phải dự đoán đã lưu trước giờ quay. Kiểm chứng thật tính từ 27/11.</p>
         </div>
         <div className="history-actions">
           <span className={`live ${syncError || loadError ? 'sync-error' : ''}`} role="status">
@@ -150,7 +158,7 @@ export function HistoryPanel({
           {scenarios.filter((scenario) => !/^kb(?:[7-9]|1[0-3])$/.test(scenario.id)).map((scenario) => {
             const color = scenario.provider === 'formula'
               ? scenario.id === 'c2' ? 'green' : scenario.id === 'c3' ? 'blue' : 'red'
-              : scenario.provider === 'groq' ? 'green' : scenario.provider === 'deepseek' ? 'cyan' : 'purple'
+              : 'purple'
 
             return (
               <article className={`stat-card ${color}`} key={scenario.id}>
@@ -199,14 +207,11 @@ export function HistoryPanel({
             </select>
           </label>
         </div>
-        <aside className="ai-commentary" aria-label="Nhận xét AI hằng ngày">
-          <div className="ai-commentary-heading">
-            <strong>Nhận xét AI (cập nhật 1 lần/ngày)</strong>
-            <small>{aiCommentary ? `${formatDate(aiCommentary.targetDate)} · ${aiCommentary.provider === 'formula' ? 'Tự động bằng code' : aiCommentary.provider === 'gemini' ? 'Gemini' : aiCommentary.provider === 'groq' ? 'Groq' : 'DeepSeek'}${aiCommentary.provider !== 'formula' ? ` · ${aiCommentary.modelId}` : ''}` : `${formatDate(today)} · Tự động bằng code`}</small>
-          </div>
-          <p>{aiCommentary?.analysis ?? 'Chưa có nhận xét hôm nay, đang dùng nhận xét tự động'}</p>
+        <aside className="ai-commentary" aria-label="Nhận xét tự động bằng code">
+          <div className="ai-commentary-heading"><strong>Nhận xét tự động (code)</strong><small>{formatDate(today)} · không gọi AI</small></div>
+          <p>{automaticBacktestComment(backtest)}</p>
         </aside>
-        <p className="backtest-note">kb11/kb12/kb13 là kịch bản đối chứng để so sánh. Kết quả xổ số mang tính ngẫu nhiên nên một số kịch bản trông tốt chỉ do may rủi. Mốc ngoài mẫu: {backtest?.freezeDate ?? '2026-11-27'}.</p>
+        <p className="backtest-note">Mỗi vị trí có một chữ số chính (mức ngẫu nhiên kỳ vọng 10%). kb11/kb12/kb13 là đối chứng. p-value được hiệu chỉnh Bonferroni trên {backtest?.tests ?? 'tổng số kịch bản × 4 vị trí'} phép thử. Kết quả xổ số mang tính ngẫu nhiên. Mốc ngoài mẫu: {backtest?.freezeDate ?? '2026-11-27'}.</p>
         {backtestLoading && <p className="empty-state" role="status">Đang tính backtest từ lịch sử…</p>}
         {backtestError && <p className="empty-state" role="alert">{backtestError}</p>}
         {backtest && (
@@ -238,11 +243,12 @@ export function HistoryPanel({
                     <tr className="backtest-comment-row" key={`${scenario.scenarioId}-notes`}>
                       <td colSpan={6}>
                         {scenario.positions.map((position, index) => {
-                          const conclusion = scenario.n >= 100 && typeof position.pValue === 'number' && position.pValue < MULTIPLE_TEST_THRESHOLD
-                            ? 'khác ngẫu nhiên'
-                            : 'chưa khác ngẫu nhiên'
+                          const adjusted = typeof position.adjustedPValue === 'number' ? position.adjustedPValue : null
+                          const conclusion = scenario.n >= 100 && adjusted !== null && adjusted < 0.05 ? 'khác ngẫu nhiên sau hiệu chỉnh' : 'chưa khác ngẫu nhiên'
                           const smallSample = scenario.n < 100 ? ' · mẫu nhỏ, chưa kết luận' : ''
-                          return <span key={`${scenario.scenarioId}-comment-${index}`}>{POSITION_LABELS[index]}: {position.hits}/{scenario.n} ({formatPercent(position.rate)}) · ngẫu nhiên {formatPercent(position.expectedRate)} · {conclusion}{smallSample}{index < 3 ? ' | ' : ''}</span>
+                          const rawP = typeof position.pValue === 'number' ? position.pValue.toFixed(4) : 'mẫu nhỏ'
+                          const correctedP = adjusted === null ? 'mẫu nhỏ' : adjusted.toFixed(4)
+                          return <span key={`${scenario.scenarioId}-comment-${index}`}>{POSITION_LABELS[index]}: {position.hits}/{scenario.n} ({formatPercent(position.rate)}) · ngẫu nhiên {formatPercent(position.expectedRate)} · p={rawP}, p hiệu chỉnh={correctedP} · {conclusion}{smallSample}{index < 3 ? ' | ' : ''}</span>
                         })}
                       </td>
                     </tr>
@@ -268,8 +274,7 @@ export function HistoryPanel({
 
       {draws.map((draw) => {
         const hasResult = /^\d{4}$/.test(draw.tail)
-        const reports = Object.entries(draw.reports ?? {})
-        const finalSummary = summarizePredictions(draw.predictions)
+        const finalSummary = summarizePredictions(draw.predictions, draw.predictionMeta)
         return (
           <article className="draw-card" key={draw.date}>
             <div className="draw-header">
@@ -307,7 +312,14 @@ export function HistoryPanel({
             )}
 
             <div className="comparison" aria-label={`Dự đoán ngày ${formatDate(draw.date)}`}>
-              {scenarios.map((scenario) => {
+              {scenarios.filter((scenario) => {
+                const metadata = draw.predictionMeta[scenario.id]
+                const isLegacyAi = metadata ? metadata.provider !== 'formula' : scenario.provider !== 'formula'
+                return !isLegacyAi || Boolean(draw.predictions[scenario.id])
+              }).map((scenario) => {
+                const metadata = draw.predictionMeta[scenario.id]
+                const scenarioName = metadata?.name ?? scenario.name
+                const provider = metadata?.provider ?? scenario.provider
                 const prediction = draw.predictions[scenario.id] ?? ''
                 const digits = prediction || '----'
                 const matches = hasResult && prediction
@@ -317,10 +329,11 @@ export function HistoryPanel({
                 return (
                   <div className="comparison-row" key={`${draw.date}-${scenario.id}`}>
                     <b>
-                      {scenario.name}
-                      <small>{providerLabel(scenario)}</small>
+                      {scenarioName}
+                      <small>{providerLabel(provider)}</small>
+                      {metadata?.modelId === 'backfill' && <small className="backfill-label">tính lại từ lịch sử</small>}
                     </b>
-                    <div aria-label={`${scenario.name}: ${prediction || 'chưa có dự đoán'}`}>
+                    <div aria-label={`${scenarioName}: ${prediction || 'chưa có dự đoán'}`}>
                       {[...digits].map((digit, index) => {
                         const matched = hasResult && Boolean(prediction) && digit === draw.tail[index]
                         return (
@@ -356,25 +369,6 @@ export function HistoryPanel({
               </section>
             )}
 
-            {reports.length > 0 && (
-              <details className="analysis-details">
-                <summary>Xem phân tích AI chi tiết ({reports.length})</summary>
-                <div className="analysis-report-list">
-                  {reports.map(([reportId, report]) => (
-                    <section className="analysis-report" key={reportId}>
-                      <div className="analysis-report-heading">
-                        <div>
-                          <strong>{report.name}</strong>
-                          <small>{report.provider === 'gemini' ? 'Gemini' : report.provider === 'groq' ? 'Groq' : 'DeepSeek'} · {report.modelId}</small>
-                        </div>
-                        <b>{report.prediction}</b>
-                      </div>
-                      <div className="analysis-report-body">{report.analysis}</div>
-                    </section>
-                  ))}
-                </div>
-              </details>
-            )}
           </article>
         )
       })}

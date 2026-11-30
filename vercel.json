@@ -12,6 +12,10 @@
     {
       "path": "/api/cron/backfill-history",
       "schedule": "0 4 * * *"
+    },
+    {
+      "path": "/api/cron/backfill-predictions",
+      "schedule": "30 4 * * *"
     }
   ]
 }

@@ -3,9 +3,10 @@
 import { useState } from 'react'
 import { Brain, Calculator, Sparkles, Target } from 'lucide-react'
 import { positionRulePrediction } from '@/lib/xsmb-position-rules'
-import type { Scenario, ScenarioProvider, XsmbDraw } from '@/lib/xsmb-types'
+import { legacyMethodPrediction } from '@/lib/xsmb-legacy-methods'
+import type { Scenario, XsmbDraw } from '@/lib/xsmb-types'
 
-const FINAL_SUMMARY_SCENARIOS = new Set(['c1', 'c2', 'c3', 'kb7', 'kb8', 'kb9', 'kb10'])
+const FINAL_SUMMARY_SCENARIOS = new Set(['c1', 'c2', 'c3', 'pp1', 'pp2', 'pp3', 'pp4', 'pp5', 'pp6', 'kb7', 'kb8', 'kb9', 'kb10'])
 
 type Props = {
   scenarios: Scenario[]
@@ -13,7 +14,6 @@ type Props = {
   targetDate: string
   todayDate: string
   results: Record<string, string>
-  resultProviders: Record<string, ScenarioProvider>
   runningId: string | null
   message: string
   onTargetDateChange: (date: string) => void
@@ -25,19 +25,8 @@ function formatDate(date: string) {
   return year && month && day ? `${day}/${month}/${year}` : date
 }
 
-function colorFor(scenario: Scenario, provider: ScenarioProvider = scenario.provider) {
-  if (provider === 'formula') {
-    return scenario.id === 'c2' ? 'green' : scenario.id === 'c3' ? 'blue' : 'red'
-  }
-  if (provider === 'groq') return 'green'
-  return provider === 'deepseek' ? 'cyan' : 'purple'
-}
-
-function modelLabel(provider: ScenarioProvider) {
-  if (provider === 'gemini') return 'Gemini API · server-side'
-  if (provider === 'deepseek') return 'DeepSeek API · server-side'
-  if (provider === 'groq') return 'Groq API · server-side'
-  return 'Công thức nội bộ'
+function colorFor(scenario: Scenario) {
+  return scenario.id === 'c2' ? 'green' : scenario.id === 'c3' ? 'blue' : 'red'
 }
 
 export function PredictionPanel({
@@ -46,7 +35,6 @@ export function PredictionPanel({
   targetDate,
   todayDate,
   results,
-  resultProviders,
   runningId,
   message,
   onTargetDateChange,
@@ -54,12 +42,17 @@ export function PredictionPanel({
 }: Props) {
   const [showFinal, setShowFinal] = useState(false)
   const recentCount = draws.filter((draw) => /^\d{4}$/.test(draw.tail)).length
+  const targetPredictionMeta = draws.find((draw) => draw.date === targetDate)?.predictionMeta ?? {}
   const values = Object.entries(results)
-    .filter(([scenarioId, value]) => FINAL_SUMMARY_SCENARIOS.has(scenarioId) && /^\d{4}$/.test(value))
+    .filter(([scenarioId, value]) => FINAL_SUMMARY_SCENARIOS.has(scenarioId) && targetPredictionMeta[scenarioId]?.modelId !== 'backfill' && /^\d{4}$/.test(value))
     .map(([, value]) => value)
+  const priorDraws = draws.filter((draw) => draw.date < targetDate)
   const formulaDetails = new Map(scenarios
     .filter((scenario) => /^kb(?:[7-9]|1[0-3])$/.test(scenario.id))
-    .map((scenario) => [scenario.id, positionRulePrediction(scenario.id, targetDate, draws.filter((draw) => draw.date < targetDate))]))
+    .map((scenario) => [scenario.id, positionRulePrediction(scenario.id, targetDate, priorDraws)]))
+  const legacyDetails = new Map(scenarios
+    .filter((scenario) => /^pp[1-6]$/.test(scenario.id))
+    .map((scenario) => [scenario.id, legacyMethodPrediction(scenario.id as 'pp1' | 'pp2' | 'pp3' | 'pp4' | 'pp5' | 'pp6', targetDate, priorDraws)?.details]))
   const finalPrediction = values.length
     ? Array.from({ length: 4 }, (_, index) => {
         const counts: Record<string, number> = {}
@@ -121,8 +114,7 @@ export function PredictionPanel({
 
       <div className="prediction-grid">
         {scenarios.map((scenario) => {
-          const actualProvider = resultProviders[scenario.id] ?? scenario.provider
-          const color = colorFor(scenario, actualProvider)
+          const color = colorFor(scenario)
           const prediction = results[scenario.id] ?? ''
           return (
             <article className="prediction-card" key={scenario.id}>
@@ -130,7 +122,7 @@ export function PredictionPanel({
                 <span className={`icon-bubble ${color}`}><Brain aria-hidden="true" size={16} /></span>
                 <div>
                   <b>{scenario.name}</b>
-                  <small>{modelLabel(actualProvider)}{actualProvider !== scenario.provider ? ' · dự phòng' : ''}</small>
+                  <small>Phân tích bằng code thuần</small>
                 </div>
               </div>
               <strong>{prediction || '----'}</strong>
@@ -150,6 +142,18 @@ export function PredictionPanel({
                     return details.candidates.some((digits) => digits.length > 1)
                       ? <small>{details.candidates.map((digits, index) => digits.length > 1 ? `${labels[index]}: ${digits.join(' / ')}` : null).filter(Boolean).join(' · ')}</small>
                       : null
+                  })()}
+                </div>
+              )}
+              {legacyDetails.has(scenario.id) && (
+                <div className="formula-candidates">
+                  {(() => {
+                    const details = legacyDetails.get(scenario.id)
+                    if (!details) return <small>Chưa đủ 10 kỳ có kết quả.</small>
+                    if (scenario.id === 'pp1' && details.top) return <small>{details.top.map((items, index) => `${['Nghìn', 'Trăm', 'Chục', 'Đơn vị'][index]}: ${items.map((item) => `${item.digit} (${item.count}/10, ${(item.rate * 100).toFixed(0)}%)`).join(', ')}`).join(' · ')}</small>
+                    if (scenario.id === 'pp2' && details.cycle) return <small>{details.cycle.map((item, index) => `${['Nghìn', 'Trăm', 'Chục', 'Đơn vị'][index]}: ${item?.label ?? '—'}${item?.average ? ` · gap ${item.gap}, TB ${item.average.toFixed(1)}` : ''}`).join(' · ')}</small>
+                    if (scenario.id === 'pp6' && details.disagreement) return <small>Độ bất đồng: {details.disagreement.join(' / ')} lớp · {details.warning}</small>
+                    return null
                   })()}
                 </div>
               )}
