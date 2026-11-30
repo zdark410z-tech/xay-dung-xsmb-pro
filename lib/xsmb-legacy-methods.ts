@@ -21,6 +21,7 @@ type CandidateDetails = {
 export type MethodResult = { prediction: string; candidates: [string[], string[], string[], string[]]; details?: CandidateDetails } | null
 
 const memo = new Map<string, MethodResult>()
+const weightedVoteMemo = new Map<string, number[][] | null>()
 const digits = Array.from({ length: 10 }, (_, index) => String(index))
 const methodsById = new Map(LEGACY_METHODS.map((method) => [method.id, method]))
 
@@ -150,6 +151,7 @@ function getBase(id: BaseId, target: string, draws: PositionDraw[]): MethodResul
 }
 
 function weightedVotes(target: string, draws: PositionDraw[]) {
+  if (weightedVoteMemo.has(target)) return weightedVoteMemo.get(target) ?? null
   const eligible: Array<{ prediction: string; accuracy: number }> = []
   const prior = ordered(draws, target)
   for (const id of ['c1', 'c2', 'c3', 'pp1', 'pp2', 'pp3', 'pp4'] as BaseId[]) {
@@ -165,10 +167,15 @@ function weightedVotes(target: string, draws: PositionDraw[]) {
     }
     if (total) eligible.push({ prediction: getBase(id, target, draws)?.prediction ?? '', accuracy: hits / total })
   }
-  if (!eligible.length) return null
+  if (!eligible.length) {
+    weightedVoteMemo.set(target, null)
+    return null
+  }
   const maximum = Math.max(...eligible.map((item) => item.accuracy))
   const weights = eligible.map((item) => maximum === 0 ? 1 : item.accuracy / maximum)
-  return Array.from({ length: 4 }, (_, position) => digits.map(Number).map((digit) => eligible.reduce((sum, item, index) => sum + (Number(item.prediction[position]) === digit ? weights[index] : 0), 0)))
+  const votes = Array.from({ length: 4 }, (_, position) => digits.map(Number).map((digit) => eligible.reduce((sum, item, index) => sum + (Number(item.prediction[position]) === digit ? weights[index] : 0), 0)))
+  weightedVoteMemo.set(target, votes)
+  return votes
 }
 
 export function legacyMethodPrediction(id: LegacyMethodId, target: string, draws: PositionDraw[]): MethodResult {
@@ -219,5 +226,8 @@ export function legacyMethodPrediction(id: LegacyMethodId, target: string, draws
   return result
 }
 
-export function clearLegacyMethodMemo() { memo.clear() }
+export function clearLegacyMethodMemo() {
+  memo.clear()
+  weightedVoteMemo.clear()
+}
 export function getLegacyMethodName(id: string) { return methodsById.get(id as LegacyMethodId)?.name }

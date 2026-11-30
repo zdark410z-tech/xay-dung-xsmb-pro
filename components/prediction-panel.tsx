@@ -42,8 +42,9 @@ export function PredictionPanel({
 }: Props) {
   const [showFinal, setShowFinal] = useState(false)
   const recentCount = draws.filter((draw) => /^\d{4}$/.test(draw.tail)).length
+  const targetPredictionMeta = draws.find((draw) => draw.date === targetDate)?.predictionMeta ?? {}
   const values = Object.entries(results)
-    .filter(([scenarioId, value]) => FINAL_SUMMARY_SCENARIOS.has(scenarioId) && /^\d{4}$/.test(value))
+    .filter(([scenarioId, value]) => FINAL_SUMMARY_SCENARIOS.has(scenarioId) && targetPredictionMeta[scenarioId]?.modelId !== 'backfill' && /^\d{4}$/.test(value))
     .map(([, value]) => value)
   const priorDraws = draws.filter((draw) => draw.date < targetDate)
   const formulaDetails = new Map(scenarios

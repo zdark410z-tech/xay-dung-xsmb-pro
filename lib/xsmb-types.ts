@@ -14,6 +14,7 @@ export type Scenario = {
 export type PredictionMeta = {
   name: string
   provider: ScenarioProvider
+  modelId: string | null
 }
 
 export type XsmbDraw = {

@@ -35,13 +35,13 @@ export async function GET() {
     for (const row of storedPredictions) {
       const draw = getOrCreateDraw(row.targetDate)
       draw.predictions[row.scenarioId] = row.prediction
-      draw.predictionMeta[row.scenarioId] = { name: row.scenarioName, provider: row.provider } satisfies PredictionMeta
+      draw.predictionMeta[row.scenarioId] = { name: row.scenarioName, provider: row.provider, modelId: row.modelId } satisfies PredictionMeta
     }
     for (const report of storedReports) {
       if (report.scenarioId === 'AI_COMMENTARY' || report.provider === 'formula') continue
       const draw = getOrCreateDraw(report.targetDate)
       draw.predictions[report.scenarioId] ??= report.prediction
-      draw.predictionMeta[report.scenarioId] ??= { name: report.scenarioName, provider: report.provider } as PredictionMeta
+      draw.predictionMeta[report.scenarioId] ??= { name: report.scenarioName, provider: report.provider, modelId: report.modelId } satisfies PredictionMeta
     }
     const draws = [...byDate.values()].sort((a, b) => b.date.localeCompare(a.date)).slice(0, 180)
     const syncedAt = refreshedAt ?? storedDraws[0]?.syncedAt?.toISOString() ?? null

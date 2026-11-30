@@ -65,8 +65,8 @@ function accuracy(scenarioId: string, draws: XsmbDraw[], days: number, today: st
   }
 }
 
-function providerLabel(scenario: Scenario) {
-  return scenario.provider === 'formula' ? 'Code thuần' : 'AI cũ'
+function providerLabel(provider: Scenario['provider']) {
+  return provider === 'formula' ? 'Code thuần' : 'AI cũ'
 }
 
 const BACKTEST_WINDOWS: Array<{ value: BacktestWindow; label: string }> = [
@@ -96,8 +96,8 @@ function automaticBacktestComment(backtest: BacktestResult | undefined) {
 
 const FINAL_SUMMARY_IDS = new Set(['c1', 'c2', 'c3', 'pp1', 'pp2', 'pp3', 'pp4', 'pp5', 'pp6', 'kb7', 'kb8', 'kb9', 'kb10'])
 
-function summarizePredictions(predictions: Record<string, string>) {
-  const values = Object.entries(predictions).filter(([id, value]) => FINAL_SUMMARY_IDS.has(id) && /^\d{4}$/.test(value)).map(([, value]) => value)
+function summarizePredictions(predictions: Record<string, string>, predictionMeta: XsmbDraw['predictionMeta']) {
+  const values = Object.entries(predictions).filter(([id, value]) => FINAL_SUMMARY_IDS.has(id) && predictionMeta[id]?.modelId !== 'backfill' && /^\d{4}$/.test(value)).map(([, value]) => value)
   if (!values.length) return null
 
   const digits = Array.from({ length: 4 }, (_, index) => {
@@ -141,6 +141,7 @@ export function HistoryPanel({
           <p className="eyebrow">TỔNG QUAN HIỆU SUẤT</p>
           <h2 id="history-title">Lịch sử & đối chiếu</h2>
           <p className="section-intro">Dự đoán được lưu theo ngày; kết quả tự đối chiếu và phần tổng hợp cuối dùng đa số từng chữ số khi có dữ liệu.</p>
+          <p className="section-intro">Dữ liệu &quot;tính lại từ lịch sử&quot; dùng cùng công thức nhưng chỉ dùng kỳ quay trước ngày đó; không phải dự đoán đã lưu trước giờ quay. Kiểm chứng thật tính từ 27/11.</p>
         </div>
         <div className="history-actions">
           <span className={`live ${syncError || loadError ? 'sync-error' : ''}`} role="status">
@@ -273,7 +274,7 @@ export function HistoryPanel({
 
       {draws.map((draw) => {
         const hasResult = /^\d{4}$/.test(draw.tail)
-        const finalSummary = summarizePredictions(draw.predictions)
+        const finalSummary = summarizePredictions(draw.predictions, draw.predictionMeta)
         return (
           <article className="draw-card" key={draw.date}>
             <div className="draw-header">
@@ -311,7 +312,14 @@ export function HistoryPanel({
             )}
 
             <div className="comparison" aria-label={`Dự đoán ngày ${formatDate(draw.date)}`}>
-              {scenarios.map((scenario) => {
+              {scenarios.filter((scenario) => {
+                const metadata = draw.predictionMeta[scenario.id]
+                const isLegacyAi = metadata ? metadata.provider !== 'formula' : scenario.provider !== 'formula'
+                return !isLegacyAi || Boolean(draw.predictions[scenario.id])
+              }).map((scenario) => {
+                const metadata = draw.predictionMeta[scenario.id]
+                const scenarioName = metadata?.name ?? scenario.name
+                const provider = metadata?.provider ?? scenario.provider
                 const prediction = draw.predictions[scenario.id] ?? ''
                 const digits = prediction || '----'
                 const matches = hasResult && prediction
@@ -321,10 +329,11 @@ export function HistoryPanel({
                 return (
                   <div className="comparison-row" key={`${draw.date}-${scenario.id}`}>
                     <b>
-                      {scenario.name}
-                      <small>{providerLabel(scenario)}</small>
+                      {scenarioName}
+                      <small>{providerLabel(provider)}</small>
+                      {metadata?.modelId === 'backfill' && <small className="backfill-label">tính lại từ lịch sử</small>}
                     </b>
-                    <div aria-label={`${scenario.name}: ${prediction || 'chưa có dự đoán'}`}>
+                    <div aria-label={`${scenarioName}: ${prediction || 'chưa có dự đoán'}`}>
                       {[...digits].map((digit, index) => {
                         const matched = hasResult && Boolean(prediction) && digit === draw.tail[index]
                         return (
